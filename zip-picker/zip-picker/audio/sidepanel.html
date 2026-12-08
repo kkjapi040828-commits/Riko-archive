@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오디오 주소 수집기</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<header>
+  <h1>오디오 수집기</h1>
+  <div class="row">
+    <button id="btnMini" title="작은 창으로 열기 (사이드바는 닫아도 돼요)">작은 창</button>
+    <button id="btnTab" class="ib" title="탭으로 크게 열기" aria-label="탭으로 크게 열기">&#10530;</button>
+    <button id="btnSettings" class="ib" title="설정" aria-label="설정">&#9881;</button>
+  </div>
+</header>
+
+<section id="qStrip" hidden>
+  <div id="qNow" class="card qnow" hidden>
+    <div class="row">
+      <div class="grow"><div id="qName" class="qt"></div><div id="qSub" class="mut"></div></div>
+      <span id="qPct" class="qpct"></span>
+      <button id="qStop" class="ib round" title="중단" aria-label="중단">&#9209;</button>
+    </div>
+    <div class="bigbar"><div id="qBar"></div></div>
+    <div id="qMeta" class="mut"></div>
+  </div>
+  <button id="qOpen" class="qopen" title="대기열 보기" aria-label="대기열 보기">&#9776;</button>
+</section>
+
+<section id="qView" hidden>
+  <div class="row"><button id="qBack" class="ib round" title="돌아가기" aria-label="돌아가기">&#8249;</button><h1>&#8987; 대기열</h1></div>
+  <div id="qList"></div>
+</section>
+
+<section id="settings" class="card" hidden>
+  <div class="field">
+    <label class="lbl" for="numStyle">번호 모양</label>
+    <select id="numStyle">
+      <option value="full">【１】【２】 (전각)</option>
+      <option value="half">【01】【02】 (반각)</option>
+      <option value="none">번호 없음</option>
+    </select>
+  </div>
+  <div class="field">
+    <label class="lbl" for="script">파이썬 파일 경로 <small>(받기가 막힐 때만 필요)</small></label>
+    <input type="text" id="script" placeholder="C:\Users\이름\...\audio_downloader.py">
+  </div>
+  <div class="field">
+    <label class="lbl" for="outdir">파이썬으로 받을 폴더 <small>(비워도 돼요)</small></label>
+    <input type="text" id="outdir" placeholder="C:\Users\이름\Music">
+  </div>
+  <label class="chk"><input type="checkbox" id="referer"> 403 오류가 나면 켜기</label>
+  <div class="row" style="margin-top:10px"><button id="btnTour" class="ghost">처음 안내 다시 보기</button></div>
+</section>
+
+<div id="steps" class="steps"><span id="s1">① 재생</span><span id="s2">② 고르기</span><span id="s3">③ 받기</span></div>
+<div id="big" class="big"></div>
+
+<section id="emptyBox" class="hintbox" hidden>
+  곡이 재생되면 여기에 저절로 나타나요.
+  <div class="mut">안 뜨면 F5로 새로고침하고 다시 재생하세요.</div>
+</section>
+
+<section id="main" hidden>
+  <div class="field">
+    <label class="lbl" for="folder">저장 폴더 이름 <span id="codeChip" class="chip" hidden>자동</span></label>
+    <input type="text" id="folder" placeholder="폴더 이름">
+  </div>
+
+  <div class="field">
+    <div class="seg">
+      <button id="fmtAuto" type="button">자동</button>
+      <button id="fmtOrig" type="button">그대로</button>
+      <button id="fmtMp3" type="button">MP3 변환</button>
+    </div>
+    <div class="row" id="kbpsRow" hidden style="margin-top:6px">
+      <span class="mut">음질</span>
+      <select id="kbps" class="auto" aria-label="MP3 음질">
+        <option value="320">320 kbps (최고)</option>
+        <option value="256">256 kbps</option>
+        <option value="192">192 kbps</option>
+      </select>
+    </div>
+    <div id="engineNote" class="warnbox" hidden>
+      MP3 변환을 쓰려면 엔진을 한 번 설치해야 해요. <button class="link" id="lnkEngine">설치 방법</button>
+    </div>
+  </div>
+
+  <div class="row between" id="selRow">
+    <label class="chk strong"><input type="checkbox" id="all"> 전체 선택 <span id="cnt" class="mut"></span></label>
+    <div class="sortWrap">
+      <button id="sortBtn" class="ghost" type="button">정렬 ▾</button>
+      <div id="sortMenu" class="menu" hidden>
+        <button type="button" data-sort="name">이름순</button>
+        <button type="button" data-sort="durAsc">길이 짧은 순</button>
+        <button type="button" data-sort="durDesc">길이 긴 순</button>
+        <button type="button" data-sort="time">잡힌 순서로 되돌리기</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="pathCard" class="card" hidden>
+  <div class="strong">파이썬 파일 위치를 알려주세요 <small>(한 번만)</small></div>
+  <ol>
+    <li>탐색기에서 <code>audio_downloader.py</code> 클릭</li>
+    <li><code>Ctrl+Shift+C</code> 누르기</li>
+    <li>아래 칸에 붙여넣기</li>
+  </ol>
+  <input type="text" id="pathIn" placeholder="붙여넣기 (Ctrl+V)">
+  <div class="row" style="margin-top:8px">
+    <button id="pathSave" class="sm">저장하고 명령어 복사</button>
+    <button id="pathLater" class="ghost">나중에</button>
+  </div>
+  <div id="pathMsg" class="msg"></div>
+</div>
+
+<div id="list"></div>
+
+<section id="streamBox" class="card" hidden>
+  <div class="strong">스트림 받기 <small id="sbName"></small></div>
+  <div id="sbSetup" class="hintbox" hidden>
+    <div class="strong">처음 한 번만 설치가 필요해요</div>
+    <ol>
+      <li><code>zip-picker</code> 폴더의 <code>설치.bat</code> 을 더블클릭하세요.</li>
+      <li>크롬 확장 페이지에서 이 확장을 새로고침(⟳)하고, 권한을 허용하세요.</li>
+      <li>아래 [다시 확인]을 누르세요.</li>
+    </ol>
+    <div class="row"><button id="sbRecheck" class="sm">다시 확인</button><span id="sbSetupMsg" class="msg"></span></div>
+    <div class="mut" style="margin-top:6px">설치 전에는 위 목록의 '다른 방법으로 받기'(명령어 복사)로 받을 수 있어요.</div>
+  </div>
+  <div id="sbDone" class="okbox" hidden>
+    <span id="sbDoneText"></span> <button class="link" id="sbOpen">폴더 열기</button>
+  </div>
+  <div id="sbErr" class="warnbox" hidden></div>
+  <div id="sbNote" class="mut"></div>
+  <div id="sbTracks">
+    <div class="row between">
+      <span id="sbTrkLabel" class="lbl" style="margin:0"></span>
+      <button id="sbPasteToggle" class="link">붙여넣어서 바꾸기</button>
+    </div>
+    <div id="sbPasteWrap" hidden>
+      <textarea id="sbPaste" rows="4" placeholder="트랙 리스트를 붙여넣기 (예: 00:00:00 Track01)"></textarea>
+      <div class="row"><button id="sbPasteApply" class="sm">적용</button><button id="sbRetry" class="ghost">페이지에서 다시 읽기</button></div>
+    </div>
+    <div id="sbTable" class="trktable" hidden></div>
+    <div id="sbInfo" class="okbox" hidden></div>
+    <label class="chk" id="sbSplitRow"><input type="checkbox" id="sbSplit"> 시간표대로 자르기</label>
+    <label class="chk" id="sbKeepRow"><input type="checkbox" id="sbKeep"> 자르지 않은 전체 파일도 남기기</label>
+  </div>
+</section>
+
+<section id="doneBox" class="okbox" hidden>
+  <span id="doneText"></span> <button class="link" id="lnkFolder">폴더 열기</button>
+</section>
+
+<footer>
+  <div id="destLine" class="msg"></div>
+  <div id="sbFoot" hidden>
+    <div class="bigbar"><div id="sbBar"></div></div>
+    <div id="sbStatus" class="msg"></div>
+    <div class="row">
+      <button id="sbCancel" class="ghost" hidden>중단</button>
+      <button id="sbGo" class="primary">받기</button>
+    </div>
+  </div>
+  <div id="dlFoot" hidden>
+    <div class="bigbar"><div id="dlBar"></div></div>
+    <div id="dlStatus" class="msg"></div>
+  </div>
+  <details id="titleCard" hidden>
+    <summary>곡 제목 넣기 <small>(선택)</small></summary>
+    <div class="card">
+      <textarea id="paste" rows="3" placeholder="곡 목록을 복사해서 붙여넣기 (Ctrl+V)"></textarea>
+      <div class="row"><button id="btnApply" class="sm">제목 적용</button><span id="pasteMsg" class="msg"></span></div>
+    </div>
+  </details>
+  <div id="goMsg" class="msg"></div>
+  <button id="go" class="primary">곡을 선택하세요</button>
+  <div class="links">
+    <button class="link" id="lnkPrune">선택 안 한 곡 지우기</button>
+    <button class="link" id="lnkClear">목록 비우기</button>
+    <button class="link" id="lnkGuide">사용법</button>
+    <button class="link" id="lnkDiag">진단 복사</button>
+    <span class="mut">DRM 보호 곡은 받을 수 없어요</span>
+  </div>
+</footer>
+
+<div id="tour" class="tour" hidden>
+  <div class="tourCard">
+    <div id="tourStep" class="mut"></div>
+    <div id="tourTitle" class="big"></div>
+    <div id="tourBody"></div>
+    <div id="tourExtra"></div>
+    <div class="row between" style="margin-top:14px">
+      <button id="tourSkip" class="ghost">건너뛰기</button>
+      <button id="tourNext" class="sm">다음</button>
+    </div>
+  </div>
+</div>
+
+<script src="tracks.js"></script>
+<script src="native.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>

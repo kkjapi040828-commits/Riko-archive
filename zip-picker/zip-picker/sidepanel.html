@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZIP 골라 받기</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body data-tab="work">
+<header>
+  <h1 class="mode"><button id="modeZip" aria-pressed="true">ZIP 받기</button><button id="modeAudio" aria-pressed="false">음성 수집</button></h1>
+  <button id="btnMini" class="ib" title="작은 창으로 열기 (사이드바는 닫아도 돼요)" aria-label="작은 창으로 열기"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect x="12" y="11" width="6" height="5" rx="1"/></svg></button>
+  <button id="btnTab" class="ib" title="탭으로 크게 열기" aria-label="탭으로 크게 열기"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button>
+  <button id="btnSettings" class="ib" title="설정" aria-label="설정"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg></button>
+  <button id="btnMore" class="ib" title="더 보기" aria-label="더 보기"><svg viewBox="0 0 24 24"><path d="M12 5.5h.01M12 12h.01M12 18.5h.01" stroke-width="3"/></svg></button>
+</header>
+
+<iframe id="audioFrame" title="음성 수집" allow="clipboard-write" hidden></iframe>
+
+<div class="tabs" role="tablist">
+  <button id="tabWork" role="tab" aria-selected="true">이번 작품</button>
+  <button id="tabQueue" role="tab" aria-selected="false">대기열<span id="qBadge" class="count" hidden></span></button>
+</div>
+
+<div class="scroll">
+  <div id="big" class="big onWork"></div>
+  <div id="workLine" class="work onWork" hidden></div>
+  <div id="pct" class="pct" hidden></div>
+
+  <section id="errBox" class="warnbox" hidden></section>
+
+  <section id="failBox" class="card" hidden>
+    <b id="failTitle"></b>
+    <div id="failList"></div>
+    <div class="row" style="margin-top:8px;justify-content:space-between">
+      <span class="mut">계속 안 되면 진단 기록을 복사해 알려 주세요</span>
+      <button id="failDiag" class="link">진단 기록 보기</button>
+    </div>
+  </section>
+
+  <section id="doneBox" class="okbox" hidden>
+    <span id="doneText"></span> <button class="link" id="lnkFolder">폴더 열기</button>
+  </section>
+
+  <section id="emptyBox" class="hintbox onWork" hidden>
+    <div class="strong">사용 방법</div>
+    <ol>
+      <li>이 패널을 연 채로, 사이트의 <b>ZIP 다운로드</b> 버튼을 누르세요.</li>
+      <li>통째 받기는 취소되고, 이 패널에 ZIP 안의 파일 목록이 나타나요.</li>
+      <li>받을 파일(예: mp3)만 고르고 받으세요.</li>
+    </ol>
+    <div class="mut">안 뜨면 F5로 새로고침하고 다시 눌러 보세요.</div>
+    <div class="strong" style="margin-top:12px">파일마다 링크가 따로 있는 페이지라면</div>
+    <div class="mut">ZIP 버튼이 없고 파일 링크가 줄줄이 걸린 페이지예요.</div>
+    <div class="row" style="margin-top:8px"><button id="lnkLinks" class="sm">이 페이지 링크 읽기</button></div>
+    <div class="mut" style="margin-top:12px">이용 권한이 있는 콘텐츠를 개인적으로 보관하는 용도로만 쓰세요.</div>
+  </section>
+
+  <section id="pickBox" class="card onWork" hidden>
+    <div class="lbl">감지된 ZIP</div>
+    <select id="cands"></select>
+    <div id="candInfo" class="mut"></div>
+  </section>
+
+  <section id="main" class="onWork" hidden>
+    <div class="dlcard">
+      <div id="chips" class="chips"></div>
+      <div id="audioNote" class="anote" hidden></div>
+      <div class="quick">
+        <button id="qDef" class="link" title="mp3 + txt/pdf/이미지, wav 등 다른 음성은 제외">기본</button>
+        <button id="qMp3" class="link">mp3만</button>
+        <button id="qAll" class="link">전체</button>
+        <button id="qNone" class="link">해제</button>
+      </div>
+      <div id="sum" class="sum"></div>
+      <div id="tree" class="tree" role="tree"></div>
+    </div>
+  </section>
+
+  <div id="qEmpty" class="big onQueue">대기열이 비어 있어요</div>
+  <section id="queueBox" class="card onQueue" hidden>
+    <div class="lbl">받기 대기열 <small id="qCount"></small></div>
+    <div id="qNote" class="warnbox" hidden></div>
+    <div id="qList"></div>
+    <div class="row" style="justify-content:center;margin-top:8px"><button class="link" id="qClear">대기열 비우기</button></div>
+  </section>
+</div>
+
+<footer>
+  <div id="saveBox" class="onWork" hidden>
+    <details>
+      <summary><span id="saveName"></span><small>이름 바꾸기</small></summary>
+      <label class="lbl" for="folder">저장 폴더 <small id="folderNote"></small></label>
+      <input type="text" id="folder" placeholder="폴더 이름">
+    </details>
+    <div id="saveRow" class="row">
+      <span class="mut" id="saveInfo"></span>
+      <button class="link" id="lnkPick">저장 위치 고르기</button>
+    </div>
+  </div>
+  <div id="bar" class="bigbar" hidden><div id="barFill"></div></div>
+  <div id="goMsg" class="msg"></div>
+  <div id="awakeNote" class="mut" hidden>패널(또는 탭)을 닫지 마세요 · PC 잠자기 방지 중</div>
+  <div class="row">
+    <button id="cancelRun" class="ghost" hidden>중단</button>
+    <button id="qAdd" class="ghost onWork" hidden></button>
+    <button id="go" class="primary onWork">ZIP을 기다리는 중</button>
+    <button id="qStart" class="primary onQueue" hidden>대기열 전부 받기</button>
+  </div>
+</footer>
+
+<div id="settings" class="page" hidden>
+  <header><button id="btnBack" class="ib" title="뒤로" aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h1>설정</h1></header>
+  <div class="scroll">
+    <h2>받기</h2>
+    <div class="card">
+      <label class="chk"><input type="checkbox" id="autoCancel"><span>사이트의 ZIP 통째 받기를 자동으로 취소<small>끄면 통째 받기가 그대로 진행돼요. 이때는 '통째로 받기' 대신 사이트 버튼을 쓰면 돼요.</small></span></label>
+      <label class="chk"><input type="checkbox" id="mp3Only"><span>음성은 mp3 위주로 자동 선택<small>txt·pdf·이미지·자막은 선택</small></span></label>
+    </div>
+    <h2>저장</h2>
+    <div class="card">
+      <div id="setSaveBox">
+        <label class="lbl">기본 저장 폴더 <small>(받은 파일이 쌓이는 곳. 한 번 고르면 계속 써요)</small></label>
+        <div class="row" style="justify-content:space-between"><span class="mut" id="setSaveInfo"></span><button class="link" id="lnkSetPick">저장 폴더 고르기</button></div>
+        <div id="pairInfo" class="msg"></div>
+      </div>
+      <div>
+        <label class="lbl" for="saveMode">저장 방식</label>
+        <select id="saveMode">
+          <option value="folder">고른 폴더에 바로 저장 (한 폴더에 모여요 · 권장)</option>
+          <option value="downloads">브라우저 다운로드로 저장 (파일마다 다운로드 기록이 생겨요)</option>
+        </select>
+      </div>
+      <label class="chk"><input type="checkbox" id="splitGroup"><span>자막 유무로 나눠 저장<small>한글자막 / 번역필요(일·중 자막) / 자막필요(자막 없음). 끄면 고른 폴더에 작품 폴더를 바로 만들어요.</small></span></label>
+    </div>
+    <h2>변환</h2>
+    <div class="card">
+      <label class="chk"><input type="checkbox" id="convertWav"><span>wav는 mp3로 변환해서 받기<small>원본 wav는 저장 안 함</small></span></label>
+      <div><label class="lbl" for="kbps">변환 음질</label><select id="kbps"><option value="320">320 kbps (최고)</option><option value="256">256 kbps</option><option value="192">192 kbps</option></select></div>
+      <div><label class="lbl" for="minKbps">mp3 음질 기준</label><select id="minKbps"><option value="320">320 미만이면 wav 변환 권장</option><option value="256">256 미만이면 wav 변환 권장</option><option value="192">192 미만이면 wav 변환 권장</option></select></div>
+      <label class="chk"><input type="checkbox" id="hostConv"><span>m4a·aac·ogg·flac·mp4·avi 같은 소리/영상도 mp3로<small>검사하고 바꿔서 받아요 (연결 프로그램 필요)</small></span></label>
+    </div>
+    <h2>검사 · 연동</h2>
+    <div class="card">
+      <div>
+        <div class="mut" id="hostInfo" style="white-space:pre-wrap"></div>
+        <button class="link" id="lnkHostPick" hidden>변환 폴더 고르기</button> <button class="link" id="lnkHostCheck">다시 확인</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="hostScan"><span>그냥 저장한 파일도 바이러스 검사<small>Defender · 연결 프로그램 + 저장 폴더 = 변환 폴더일 때</small></span></label>
+      <label class="chk"><input type="checkbox" id="hostBoard"><span>다 받으면 '작업 현황 보드'에 작품 번호 넣기<small>Yet 칸 · RJ·BJ만</small></span></label>
+    </div>
+    <h2>문제 해결</h2>
+    <div class="card">
+      <label class="chk"><input type="checkbox" id="referer"><span>403 오류가 나면 켜기<small>현재 탭 주소를 Referer로 보내기</small></span></label>
+      <div>
+        <label class="lbl" for="enc">파일 이름 인코딩 <small>(글자가 깨져 보이면 바꿔 보세요)</small></label>
+        <select id="enc">
+          <option value="auto">자동</option>
+          <option value="utf-8">UTF-8</option>
+          <option value="shift_jis">일본어 (Shift_JIS)</option>
+          <option value="euc-kr">한국어 (CP949)</option>
+        </select>
+      </div>
+    </div>
+    <div class="mut">진단 기록은 오른쪽 위 ⋮ 메뉴에 있어요.</div>
+  </div>
+  <div id="setMsg" class="msg"></div>
+</div>
+
+<div id="menu" class="modal" hidden>
+  <div class="mbox" role="dialog" aria-modal="true" aria-label="더 보기">
+    <button class="item" id="lnkReload">목록 다시 불러오기</button>
+    <button class="item" id="lnkWhole">통째로 받기</button>
+    <details id="manual" class="manual">
+      <summary>ZIP 또는 파일 목록 주소를 직접 넣기</summary>
+      <div class="row">
+        <input type="text" id="manualUrl" placeholder="https://.../RJ343985.zip 또는 .../api/tracks/…">
+        <button id="manualGo" class="sm">불러오기</button>
+      </div>
+    </details>
+    <details id="diag" class="manual">
+      <summary>진단 기록 <small>&nbsp;(감지가 안 될 때)</small></summary>
+      <pre id="diagText" class="diag"></pre>
+      <div class="row"><button id="diagCopy" class="link">복사</button><button id="diagClear" class="link">지우기</button></div>
+    </details>
+    <button class="item danger" id="lnkClear">감지 목록 비우기</button>
+    <button class="ghost" id="menuClose">닫기</button>
+  </div>
+</div>
+
+<div id="qModal" class="modal" hidden>
+  <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="qmTitle">
+    <div id="qmTitle" class="mt"></div>
+    <div id="qmText" class="mtext"></div>
+    <div id="qmBtns"></div>
+  </div>
+</div>
+
+<div id="modal" class="modal" hidden>
+  <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <div id="mTitle" class="mt">저장 완료!</div>
+    <div id="mText" class="mtext"></div>
+    <button id="mClose" class="primary">확인</button>
+  </div>
+</div>
+
+<script src="zipindex.js"></script>
+<script src="convert-core.js"></script>
+<script src="tracksource.js"></script>
+<script src="organize.js"></script>
+<script src="nativehost.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>
