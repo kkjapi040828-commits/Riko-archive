@@ -32,7 +32,8 @@ h1 { flex: 1; font-size: 15px; font-weight: 600; margin: 0; }
 .mode button { min-height: 28px; padding: 0 9px; border-radius: 14px; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .mode button[aria-pressed="true"] { color: var(--text); background: var(--card); font-weight: 600; }
 #audioFrame { flex: 1; min-height: 0; width: 100%; border: 0; }
-body[data-mode="audio"] :is(.tabs, .scroll:not(.page .scroll), footer, header > .ib) { display: none !important; }
+body[data-mode="audio"] :is(.tabs, .scroll:not(.page .scroll), footer) { display: none !important; }
+body[data-mode="audio"] #menu .onZip, body:not([data-mode="audio"]) #menu .onAudio { display: none !important; }
 .ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; flex: none; }
 .ib:hover { background: var(--soft); }
 
@@ -149,6 +150,7 @@ footer { flex: none; max-height: 55%; overflow-y: auto; background: var(--card);
 .chk input:checked::after { transform: translateX(14px); }
 
 .diag { white-space: pre-wrap; word-break: break-all; font: 11px/1.5 ui-monospace, "Cascadia Mono", monospace; background: var(--soft); border-radius: 8px; padding: 8px 10px; margin: 6px 0; max-height: 240px; overflow: auto; }
+.diag.errlog { max-height: none; margin: 0; background: var(--card); }
 .manual summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 500; font-size: 13px; }
 
 /* 바닥 시트 */

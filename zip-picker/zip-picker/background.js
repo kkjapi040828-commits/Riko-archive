@@ -3,7 +3,10 @@
 // 2) 사이트가 ZIP 통째 받기를 시작하면(설정이 켜져 있을 때) 그 받기를 취소한다
 // 3) 패널의 요청 처리: 후보 지우기 / Referer 규칙
 
-importScripts("zipindex.js", "tracksource.js", "audio/background.js");
+importScripts("errlog.js", "zipindex.js", "tracksource.js", "audio/background.js");
+ErrLog.init("백그라운드");
+// 진단 기록 중 실패를 뜻하는 줄은 오류 기록(껐다 켜도 남음)에도 남긴다
+const ERR_NOTE = /실패|오류|거부|못해|못했|못 했|못 넣|끊/;
 
 const MIN_ZIP_BYTES = 1024 * 1024; // 1MB 미만은 무시 (글꼴, 작은 압축 파일 등)
 const MAX_PER_TAB = 20;
@@ -67,6 +70,7 @@ function where(u) {
   }
 }
 function zlog(ev) {
+  if (ev.kind === "오류" || ERR_NOTE.test(String(ev.note || "").replace(/실패 0(?!\d)/g, ""))) ErrLog.add([ev.where, ev.name, ev.note].filter(Boolean).join(" · "), ev.kind === "패널" ? "ZIP" : "백그라운드");
   return enqueue(async () => {
     const o = await chrome.storage.session.get("zlog");
     const list = o.zlog || [];

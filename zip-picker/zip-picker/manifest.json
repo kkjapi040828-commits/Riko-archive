@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ZIP 골라 받기",
-  "version": "1.16.3",
+  "version": "1.18.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2NvwHSiiKnjGdFalSHD3O6L9z3Y6K7VaU7inqbQlp5TXxy55znXoWiZsiIxjnN7UQcfzUk4SSffCtmZKoHiXbuFRqRCuClEXfGiDhu6w7DnQv/5ZEi2ZJVZQZ/PtlRrlv/h8aetad7Sjwz648RFpzkTGP1QKF6FrZfM9CtPQwRzIL3uAvdSg2ZEnxqA1YXYn4J0ej6xPqJBU8xlcek3zgWtI0A9gyHUQOhFjToKwn9RQ9DyWvBzHrh5WOJUaANWXq9xtGMk4A02aWoAtd5D9y1Q+VirtQBIe9FLfqDeVMF9d4wF7rjdeQXXbaX1NvVxX6wup620xNIT79bTGZkcKEwIDAQAB",
   "description": "사이트의 ZIP 일괄 다운로드를 가로채서, ZIP 안의 파일 목록을 보여주고 원하는 파일(예: mp3만)만 받게 해 줍니다.",
   "minimum_chrome_version": "114",

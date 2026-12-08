@@ -1,6 +1,7 @@
 (function () {
   "use strict";
 
+  ErrLog.init("ZIP");
   const $ = (id) => document.getElementById(id);
   const DEFAULTS = { autoCancel: true, referer: false, enc: "auto", lastExts: ["mp3"], mp3Only: true, convertWav: true, kbps: 320, minKbps: 256, saveMode: "folder", hostConv: true, hostScan: true, hostBoard: true, splitGroup: true };
   const AUDIO = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "m4b", "mp4", "m4v", "avi", "mkv", "webm", "mov", "wmv", "flv", "mpg", "mpeg", "3gp"];
@@ -67,6 +68,7 @@
     n.textContent = text || "";
     n.className = "msg" + (cls ? " " + cls : "");
     if (id === "goMsg") say("setMsg", text, cls); // 설정 화면이 아래쪽 줄을 가린다
+    if (cls === "err" && id !== "setMsg") ErrLog.add(text);
   }
   function fmtSize(b) {
     if (!b) return "0 KB";
@@ -84,6 +86,7 @@
   window.zipBusy = () => busy;
   function showMode(m) {
     const audio = m === "audio";
+    const back = !audio && document.body.dataset.mode === "audio";
     const f = $("audioFrame");
     if (audio && !f.getAttribute("src")) f.src = "audio/sidepanel.html" + location.search;
     f.hidden = !audio;
@@ -93,25 +96,20 @@
     try {
       localStorage.setItem("mode", m);
     } catch (e) {}
+    if (back) syncSave(); // 음성 탭에서 바꾼 저장·변환 폴더를 따라간다
+  }
+  async function syncSave() {
+    if (busy) return;
+    saveDir = (await SaveDir.remembered()) || saveDir;
+    await refreshHost();
+    await checkPair();
   }
   function showTab(name) {
     document.body.dataset.tab = name;
     $("tabWork").setAttribute("aria-selected", name === "work");
     $("tabQueue").setAttribute("aria-selected", name === "queue");
   }
-  function sanitizeSeg(s) {
-    let t = String(s || "")
-      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/[. ]+$/, "");
-    if (t.length > 100) {
-      const dot = t.lastIndexOf(".");
-      const ext = dot > 0 && t.length - dot <= 8 ? t.slice(dot) : "";
-      t = t.slice(0, 100 - ext.length) + ext;
-    }
-    return t || "_";
-  }
+  const sanitizeSeg = SaveDir.sanitizeSeg;
   function stripZip(n) {
     return String(n || "").replace(/\.zip$/i, "");
   }
@@ -193,10 +191,9 @@
     const g = groupDir();
     return (g ? g + sep : "") + folderName();
   }
-  // 작품 폴더 이름의 물결표(~, ～, 〜)는 크롬이 거부할 때가 있어서 -로 바꾼다
   function folderName() {
     const raw = savedFolder !== undefined && savedFolder.trim() ? savedFolder : folderDefault();
-    return sanitizeSeg(raw.replace(/[~～〜]/g, "-"));
+    return SaveDir.workName(raw);
   }
   // 저장 파일 이름: wav와 연결 프로그램이 바꿔 줄 m4a·mp4 등은 mp3로 바꾸고, 너무 긴 이름은 자른다
   function saveName(e, file, room) {
@@ -331,30 +328,11 @@
     else if (ready && pair === "diff") say("pairInfo", "⚠ 저장 폴더(" + (saveDir ? saveDir.name : "") + ")와 변환 폴더가 달라요. 아래 '변환 폴더 바꾸기'로 저장 폴더와 같은 폴더를 골라 주세요", "err");
     else say("pairInfo", "");
   }
-  // 시험 파일을 만들어 연결 프로그램에 보이는지 본다. true = 같은 폴더. 시험 파일은 곧바로 지운다. 못 만들면 오류를 던진다
-  async function probeHostFolder(outDir) {
-    const name = ".zp_probe_" + Date.now() + ".tmp";
-    let made = false;
-    try {
-      const fh = await outDir.getFileHandle(name, { create: true });
-      made = true;
-      const w = await fh.createWritable();
-      await w.write(new Blob(["x"]));
-      await w.close();
-      return await NativeHost.exists(name);
-    } finally {
-      if (made) {
-        try {
-          await outDir.removeEntry(name);
-        } catch (e) {}
-      }
-    }
-  }
   // 받기 전에 연결 프로그램이 보는 폴더와 크롬에서 고른 저장 폴더가 같은지 확인한다 (작은 시험 파일을 만들어 연결 프로그램이 보이는지 본다).
   // 다르면 큰 파일을 받은 뒤에 변환이 실패하니까, 시작 전에 멈춘다. 반환: "" (같음) 또는 이유
   async function checkHostFolder(outDir) {
     try {
-      const same = await probeHostFolder(outDir);
+      const same = await SaveDir.probe(outDir);
       pair = same ? "same" : "diff";
       renderSave();
       renderHost();
@@ -373,7 +351,7 @@
   async function checkPair() {
     pair = "";
     try {
-      if (cfg.saveMode === "folder" && saveDir && host.state === "ok" && host.root && (await saveDir.queryPermission({ mode: "readwrite" })) === "granted") pair = (await probeHostFolder(saveDir)) ? "same" : "diff";
+      if (cfg.saveMode === "folder" && saveDir && host.state === "ok" && host.root && (await saveDir.queryPermission({ mode: "readwrite" })) === "granted") pair = (await SaveDir.probe(saveDir)) ? "same" : "diff";
     } catch (e) {
       pair = "";
     }
@@ -458,6 +436,7 @@
         sum.threats.push(...(r.threats || []));
       }
       sendBg({ type: "zlogPanel", note: "바이러스 검사: " + sum.total + "개 중 이상 없음 " + sum.clean + " / 검사 못 함 " + sum.unavailable + " / 위협 " + sum.threats.length + (sum.threats.length ? " → " + sum.threats.slice(0, 3).join(", ") : "") });
+      if (sum.threats.length) ErrLog.add("바이러스 위협 발견: " + sum.threats.slice(0, 3).join(", "));
       return sum;
     } catch (e) {
       sendBg({ type: "zlogPanel", note: "바이러스 검사 실패: " + ((e && e.message) || e) });
@@ -1159,52 +1138,11 @@
     renderAll();
     if (!aborted) announceDone(lastRun);
   }
-  // 코드로 DLsite에서 작품 제목을 찾아온다 (실패해도 조용히 코드만 보여준다. 못 찾은 결과도 7일간 기억해 재시도를 줄인다)
-  async function lookupTitle(code) {
-    if (!code) return "";
-    const key = "t_" + code;
-    const got = (await chrome.storage.local.get(key))[key];
-    if (typeof got === "string") return got;
-    if (got && typeof got === "object") {
-      if (got.t) return got.t;
-      if (Date.now() - (got.at || 0) < 7 * 86400 * 1000) return "";
-    }
-    const first = /^BJ/i.test(code) ? "books" : /^V[JE]/i.test(code) ? "pro" : "maniax";
-    const fetchOne = async (sec) => {
-      const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 5000);
-      try {
-        const res = await fetch("https://www.dlsite.com/" + sec + "/product/info/ajax?product_id=" + code + "&cdn_cache_min=1", { signal: ctl.signal });
-        if (!res.ok) throw new Error("http");
-        const j = await res.json();
-        const t = j && j[code] && j[code].work_name;
-        if (!t) throw new Error("empty");
-        return t;
-      } finally {
-        clearTimeout(to);
-      }
-    };
-    let found = "";
-    try {
-      found = await fetchOne(first);
-    } catch (e) {
-      const rest = ["maniax", "home", "books", "pro"].filter((s) => s !== first);
-      try {
-        found = await Promise.any(rest.map(fetchOne));
-      } catch (e2) {}
-    }
-    if (found) {
-      await chrome.storage.local.set({ [key]: found });
-      return found;
-    }
-    await chrome.storage.local.set({ [key]: { t: "", at: Date.now() } }).catch(() => {});
-    return "";
-  }
   async function fillTitle() {
     const z = zip;
     if (!z || z.title || z.looked) return;
     const code = detectCode();
-    const t = await lookupTitle(code);
+    const t = await SaveDir.lookupTitle(code);
     if (t && zip === z) {
       z.looked = t;
       renderWork();
@@ -1302,6 +1240,10 @@
   function setSt(i, text, cls, pct) {
     const st = { text, cls: cls || "", pct };
     status.set(i, st);
+    if (cls === "err") {
+      const f = files().find((e) => e.i === i);
+      ErrLog.add((f ? f.path + " · " : "") + text);
+    }
     const h = stEls.get(i);
     if (h) {
       h.t.textContent = text;
@@ -1329,6 +1271,7 @@
     scheduleTree();
   }
   function showErr(title, hint) {
+    if (title) ErrLog.add(title);
     const b = $("errBox");
     b.textContent = "";
     if (title) {
@@ -1391,6 +1334,19 @@
           .join("\n")
       : "아직 기록이 없어요. 사이트에서 다운로드를 눌러 보세요.";
   }
+  // ---------- 오류 기록 화면 (ZIP·음성 수집 공용) ----------
+  async function renderErrLog() {
+    const list = await ErrLog.list();
+    $("errText").textContent = list.length ? ErrLog.format(list) : "기록된 오류가 없어요";
+    $("errCount").textContent = list.length ? list.length + "줄 · 최근 " + ErrLog.MAX + "줄까지 남아요" : "";
+  }
+  function openErrLog() {
+    $("menu").hidden = $("settings").hidden = true;
+    $("errPage").hidden = false;
+    say("errMsg", "");
+    renderErrLog();
+  }
+  window.openErrLog = openErrLog; // 음성 수집 화면(iframe)에서도 연다
   // 화면을 비우거나 다른 목록을 열기 직전에, 지금 체크를 기억해 둔다 (실수로 뒤로 가도 돌아오면 되살리려고)
   function stash() {
     if (!zip || !cur || loading || lastRun) return;
@@ -1595,43 +1551,8 @@
     return a;
   }
 
-  // ---------- 폴더에 바로 저장 (File System Access) ----------
-  function idb() {
-    return new Promise((resolve, reject) => {
-      const r = indexedDB.open("zip-picker", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("kv");
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-  }
-  async function idbGet(k) {
-    try {
-      const db = await idb();
-      return await new Promise((res) => {
-        const q = db.transaction("kv").objectStore("kv").get(k);
-        q.onsuccess = () => res(q.result || null);
-        q.onerror = () => res(null);
-      });
-    } catch (e) {
-      return null;
-    }
-  }
-  async function idbSet(k, v) {
-    try {
-      const db = await idb();
-      await new Promise((res) => {
-        const t = db.transaction("kv", "readwrite");
-        t.objectStore("kv").put(v, k);
-        t.oncomplete = res;
-        t.onerror = () => {
-          sendBg({ type: "zlogPanel", note: "저장 폴더 기억 실패: " + ((t.error && t.error.message) || "알 수 없는 오류") });
-          res();
-        };
-      });
-    } catch (e) {
-      sendBg({ type: "zlogPanel", note: "저장 폴더 기억 실패: " + ((e && e.message) || e) });
-    }
-  }
+  // ---------- 폴더에 바로 저장 (File System Access, savedir.js) ----------
+  const { writeToDir, writeStreamToDir } = SaveDir;
   function renderSave() {
     const on = cfg.saveMode === "folder";
     $("saveRow").hidden = !on;
@@ -1644,134 +1565,11 @@
   }
   // 사용자 클릭 직후에 불러야 한다 (폴더 고르는 창, 권한 요청은 클릭이 있어야 뜸)
   async function ensureDir(forcePick) {
-    if (window.__testDir) return (saveDir = window.__testDir);
-    let h = saveDir;
-    if (h && !forcePick) {
-      let p = await h.queryPermission({ mode: "readwrite" });
-      if (p !== "granted") p = await h.requestPermission({ mode: "readwrite" });
-      if (p !== "granted") h = null;
-    }
-    if (!h || forcePick) {
-      if (!window.showDirectoryPicker) throw new Error("이 브라우저는 폴더 고르기를 지원하지 않아요. 설정에서 '브라우저 다운로드로 저장'을 쓰세요.");
-      h = await window.showDirectoryPicker({ id: "zip-picker", mode: "readwrite" });
-      await idbSet("dir", h);
-    }
-    saveDir = h;
+    // 결정 이유: 받는 중에 음성 탭에서 폴더를 바꾸면 알림을 흘려보내므로, 받기를 시작할 때 기억된 폴더를 다시 읽는다
+    if (!forcePick) saveDir = (await SaveDir.remembered()) || saveDir;
+    saveDir = await SaveDir.ensure(saveDir, forcePick);
     renderSave();
-    return h;
-  }
-  // 폴더/파일 이름을 만든다. 브라우저가 이름을 거부하면(Name is not allowed) 더 단순한 이름으로 다시 시도한다
-  async function nameOp(seg, op) {
-    let last = null;
-    for (const n of TracksSource.fsCandidates(seg)) {
-      for (let k = 0; ; k++) {
-        try {
-          return await op(n);
-        } catch (e) {
-          last = e;
-          if (e && e.name === "NotAllowedError") {
-            // 이름 문제가 아니라 폴더 권한·잠금 문제다 (이름을 바꿔 봐야 소용없다). 잠깐 기다렸다 같은 이름으로 다시 해 본다
-            if (k < 3) {
-              await new Promise((r) => setTimeout(r, 400 * (k + 1)));
-              continue;
-            }
-            let perm = "알 수 없음";
-            try {
-              if (saveDir) perm = await saveDir.queryPermission({ mode: "readwrite" });
-            } catch (x) {}
-            sendBg({ type: "zlogPanel", note: "폴더 쓰기 거부(NotAllowedError): " + seg + " · 저장 폴더 권한 " + perm + " · " + (e.message || "") });
-            throw new Error("저장 폴더에 쓸 수 없어요 (권한: " + perm + "). 저장 폴더를 다시 골라 주세요");
-          }
-          if (!(e && (e.name === "TypeError" || /not allowed|invalid/i.test(e.message || "")))) throw e;
-          break;
-        }
-      }
-    }
-    throw new Error('이름을 만들 수 없어요: "' + seg + '" (' + ((last && last.message) || "") + ")");
-  }
-  async function openUniqueWritable(root, rel) {
-    const segs = rel.split("/");
-    let name = segs.pop();
-    let d = root;
-    const usedSegs = [];
-    for (const sgm of segs) {
-      let used = sgm;
-      d = await nameOp(sgm, (n) => {
-        used = n;
-        return d.getDirectoryHandle(n, { create: true });
-      });
-      usedSegs.push(used);
-    }
-    // 같은 이름이 있으면 덮어쓰지 않고 " (1)" 식으로 붙인다
-    const dot = name.lastIndexOf(".");
-    const base = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : "";
-    let n = 0;
-    for (;;) {
-      try {
-        await d.getFileHandle(name);
-        n++;
-        name = base + " (" + n + ")" + ext;
-      } catch (e) {
-        break;
-      }
-    }
-    const fh = await nameOp(name, (n) => {
-      name = n;
-      return d.getFileHandle(n, { create: true });
-    });
-    const w = await fh.createWritable();
-    return { d, name, w, rel: usedSegs.concat([name]).join("/") };
-  }
-  async function writeToDir(root, rel, blob) {
-    const out = await openUniqueWritable(root, rel);
-    try {
-      await out.w.write(blob);
-      await out.w.close();
-      return out.rel; // 실제로 저장된 경로 (이름이 바뀌었을 수 있다)
-    } catch (e) {
-      try {
-        await out.w.abort();
-      } catch (x) {}
-      try {
-        await out.d.removeEntry(out.name);
-      } catch (x) {}
-      const full = e && (e.name === "QuotaExceededError" || /quota|space/i.test(e.message || ""));
-      throw new Error(full ? "디스크 공간이 부족해요" : "저장하지 못했어요: " + ((e && e.message) || e));
-    }
-  }
-  // 대용량 파일은 메모리에 통째로 올리지 않고 최대 4MB 조각 단위로 바로 디스크에 쓴다.
-  const STREAM_FLUSH_BYTES = 4 * 1024 * 1024;
-  async function writeStreamToDir(root, rel, iter) {
-    const out = await openUniqueWritable(root, rel);
-    try {
-      let buf = [];
-      let bufLen = 0;
-      let wrote = false;
-      for await (const chunk of iter) {
-        buf.push(chunk);
-        bufLen += chunk.length;
-        if (bufLen >= STREAM_FLUSH_BYTES) {
-          await out.w.write(new Blob(buf));
-          buf = [];
-          bufLen = 0;
-          wrote = true;
-        }
-      }
-      if (bufLen > 0 || !wrote) await out.w.write(new Blob(buf));
-      await out.w.close();
-      return out.rel;
-    } catch (e) {
-      try {
-        await out.w.abort();
-      } catch (x) {}
-      try {
-        await out.d.removeEntry(out.name);
-      } catch (x) {}
-      if (e && (e.name === "AbortError" || e.src === "tracks" || (typeof e.code === "string" && e.code !== ""))) throw e;
-      const full = e && (e.name === "QuotaExceededError" || /quota|space/i.test(e.message || ""));
-      throw new Error(full ? "디스크 공간이 부족해요" : "저장하지 못했어요: " + ((e && e.message) || e));
-    }
+    return saveDir;
   }
 
   // "감지 목록 비우기": 목록뿐 아니라 지금 열린 화면까지 비우고, 방금 보이던 목록은 다시 감지되기 전까지 숨긴다 (asmr.one은 주소만 보고 되살아나서)
@@ -2166,6 +1964,8 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "session" && changes.zlog) renderDiag();
+    if (area === "local" && changes.errlog && !$("errPage").hidden) renderErrLog();
+    if (area === "local" && changes.dirStamp) syncSave();
     if (area === "session" && changes.zqueue && !busy && !String((changes.zqrev || {}).newValue || "").startsWith(QME + ":")) mirrorQueue(changes.zqueue.newValue);
     if (area === "session" && changes.zlatest && changes.zlatest.newValue) {
       showMode("zip"); // ZIP이 새로 잡히면 목록이 보이게
@@ -2209,17 +2009,41 @@
     $("enc").value = cfg.enc;
   }
   function bind() {
+    // 음성 탭에서는 위쪽 아이콘과 ⋮ 메뉴가 음성 화면(iframe)의 같은 버튼을 대신 누른다
+    const auClick = (id) => {
+      const d = $("audioFrame").contentDocument;
+      const b = d && d.getElementById(id);
+      if (b) b.click();
+    };
+    const inAudio = () => document.body.dataset.mode === "audio";
+    $("menu").querySelectorAll("[data-au]").forEach((n) => n.addEventListener("click", () => auClick(n.dataset.au)));
     $("btnSettings").addEventListener("click", () => {
+      if (inAudio()) return auClick("btnSettings");
       $("settings").hidden = !$("settings").hidden;
     });
     $("btnBack").addEventListener("click", () => ($("settings").hidden = true));
+    $("lnkErrLog").addEventListener("click", openErrLog);
+    $("errBack").addEventListener("click", () => ($("errPage").hidden = true));
+    $("errCopy").addEventListener("click", async () => {
+      const text = "[오류 기록] v" + chrome.runtime.getManifest().version + "\n" + $("errText").textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        say("errMsg", "복사했어요. 대화창에 붙여넣어 주세요", "ok");
+      } catch (e) {
+        say("errMsg", "복사하지 못했어요. 위 글을 직접 골라 복사해 주세요");
+      }
+    });
+    $("errClear").addEventListener("click", async () => {
+      await ErrLog.clear();
+      renderErrLog();
+    });
     $("btnMore").addEventListener("click", () => ($("menu").hidden = false));
     $("menu").addEventListener("click", (ev) => {
       // 바깥, 닫기, 바로 실행하는 항목을 누르면 닫는다 (주소 넣기·진단 기록은 열어 둔다)
       if (ev.target === $("menu") || ev.target.closest("#menuClose, #manualGo, .item")) $("menu").hidden = true;
     });
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") $("menu").hidden = $("settings").hidden = true;
+      if (ev.key === "Escape") $("menu").hidden = $("settings").hidden = $("errPage").hidden = true;
     });
     $("modeZip").addEventListener("click", () => showMode("zip"));
     $("modeAudio").addEventListener("click", () => showMode("audio"));
@@ -2237,6 +2061,7 @@
     $("diagClear").addEventListener("click", () => sendBg({ type: "zlogClear" }).then(renderDiag));
     if (forcedTab || isMini) $("btnMini").hidden = true; // 이미 탭/작은 창으로 열린 화면
     $("btnMini").addEventListener("click", () => {
+      if (inAudio()) return auClick("btnMini");
       // 사이드바를 닫으면 옆 음성 수집 탭의 받기도 멈추므로 같이 본다
       const au = $("audioFrame").contentWindow;
       if (busy || (au && au.audioBusy && au.audioBusy())) return say("goMsg", "받는 중에는 옮길 수 없어요. 끝나거나 멈춘 뒤에 눌러 주세요", "err");
@@ -2250,6 +2075,7 @@
       });
     });
     $("btnTab").addEventListener("click", () => {
+      if (inAudio()) return auClick("btnTab");
       chrome.tabs.create({ url: chrome.runtime.getURL("sidepanel.html") + (tab ? "?tab=" + tab.id : "") });
     });
     $("autoCancel").addEventListener("change", () => {
@@ -2456,13 +2282,14 @@
   }
 
   async function init() {
+    SaveDir.onNote((note) => sendBg({ type: "zlogPanel", note }));
     cfg = Object.assign({}, DEFAULTS, await chrome.storage.local.get(DEFAULTS));
     // 3칸 나눔을 기본 켬으로 바꾼 버전(1.14.9): 예전에 꺼 둔 저장값도 한 번만 켠다
     if (!(await chrome.storage.local.get("splitV2")).splitV2) {
       cfg.splitGroup = true;
       await chrome.storage.local.set({ splitGroup: true, splitV2: 1 });
     }
-    saveDir = await idbGet("dir");
+    saveDir = await SaveDir.remembered();
     await restoreQueue();
     bind();
     if (queue.length) showTab("queue"); // 남아 있는 대기열이 바로 보이게

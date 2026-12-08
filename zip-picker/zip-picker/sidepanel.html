@@ -167,23 +167,39 @@
   <div id="setMsg" class="msg"></div>
 </div>
 
+<div id="errPage" class="page" hidden>
+  <header><button id="errBack" class="ib" title="뒤로" aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h1>오류 기록</h1></header>
+  <div class="scroll">
+    <div class="mut">오류가 나면 자동으로 남고, 브라우저를 껐다 켜도 있어요. 주소의 ? 뒤와 로그인 정보는 저장하지 않아요.</div>
+    <pre id="errText" class="diag errlog"></pre>
+    <div id="errCount" class="mut"></div>
+    <div class="row"><button id="errCopy" class="sm">복사</button><button id="errClear" class="link">지우기</button></div>
+    <div id="errMsg" class="msg"></div>
+  </div>
+</div>
+
 <div id="menu" class="modal" hidden>
   <div class="mbox" role="dialog" aria-modal="true" aria-label="더 보기">
-    <button class="item" id="lnkReload">목록 다시 불러오기</button>
-    <button class="item" id="lnkWhole">통째로 받기</button>
-    <details id="manual" class="manual">
+    <button class="item onAudio" data-au="lnkPrune">선택 안 한 곡 지우기</button>
+    <button class="item onAudio" data-au="lnkGuide">사용법</button>
+    <button class="item onAudio" data-au="lnkDiag">진단 복사</button>
+    <button class="item onZip" id="lnkReload">목록 다시 불러오기</button>
+    <button class="item onZip" id="lnkWhole">통째로 받기</button>
+    <details id="manual" class="manual onZip">
       <summary>ZIP 또는 파일 목록 주소를 직접 넣기</summary>
       <div class="row">
         <input type="text" id="manualUrl" placeholder="https://.../RJ343985.zip 또는 .../api/tracks/…">
         <button id="manualGo" class="sm">불러오기</button>
       </div>
     </details>
-    <details id="diag" class="manual">
+    <details id="diag" class="manual onZip">
       <summary>진단 기록 <small>&nbsp;(감지가 안 될 때)</small></summary>
       <pre id="diagText" class="diag"></pre>
       <div class="row"><button id="diagCopy" class="link">복사</button><button id="diagClear" class="link">지우기</button></div>
     </details>
-    <button class="item danger" id="lnkClear">감지 목록 비우기</button>
+    <button class="item" id="lnkErrLog">오류 기록</button>
+    <button class="item danger onZip" id="lnkClear">감지 목록 비우기</button>
+    <button class="item danger onAudio" data-au="lnkClear">곡 목록 비우기</button>
     <button class="ghost" id="menuClose">닫기</button>
   </div>
 </div>
@@ -204,11 +220,13 @@
   </div>
 </div>
 
+<script src="errlog.js"></script>
 <script src="zipindex.js"></script>
 <script src="convert-core.js"></script>
 <script src="tracksource.js"></script>
 <script src="organize.js"></script>
 <script src="nativehost.js"></script>
+<script src="savedir.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

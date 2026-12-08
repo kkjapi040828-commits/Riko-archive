@@ -1,10 +1,12 @@
 (function () {
   "use strict";
 
+  ErrLog.init("음성");
+  if (window.parent !== window) document.body.classList.add("embedded"); // 합친 화면 안: 위쪽 줄과 아래 링크는 ZIP 쪽 것을 쓴다
   const $ = (id) => document.getElementById(id);
   const forcedTab = new URLSearchParams(location.search).get("tab"); // 탭으로 열었을 때
   const isMini = new URLSearchParams(location.search).has("mini"); // 작은 창: 탭에 고정하지 않고 일반 창에서 보고 있는 탭을 따라간다
-  const DEFAULTS = { fmtMode: "auto", kbps: 320, numStyle: "full", script: "", outdir: "", referer: false, tourDone: false };
+  const DEFAULTS = { fmtMode: "auto", kbps: 320, numStyle: "full", script: "", referer: false, tourDone: false };
 
   let cfg = Object.assign({}, DEFAULTS);
   let engineOK = false;
@@ -142,6 +144,7 @@
     const n = $(id);
     n.textContent = text || "";
     n.className = "msg" + (cls ? " " + cls : "");
+    if (cls === "err" && id === "goMsg") ErrLog.add(text);
   }
 
   // ---------- 이름 / 폴더 ----------
@@ -163,18 +166,32 @@
     }
     return "";
   }
-  // "품번 제목" 형태. 탭 제목 끝의 사이트 이름(" – Japanese ASMR", " _ DLsite …")은 뺀다 (사용자 요청 2026-10-15)
+  // "품번 제목" 형태 (ZIP 받기 탭과 같은 규칙: DLsite에서 찾은 제목, 저장 못 하는 글자 바꾸기, 100자).
+  // DLsite에서 못 찾으면 탭 제목을 쓰되 끝의 사이트 이름(" – Japanese ASMR", " _ DLsite …")은 뺀다 (사용자 요청 2026-10-15)
+  const titles = new Map(); // 품번 -> DLsite 제목 ("" = 아직 없음)
+  function fillTitle(code) {
+    if (!code || titles.has(code)) return;
+    titles.set(code, "");
+    SaveDir.lookupTitle(code).then(
+      (t) => {
+        if (!t) return;
+        titles.set(code, t);
+        renderFolder();
+      },
+      () => {}
+    );
+  }
   function folderDefault() {
     const code = detectCode();
-    let title = String((tab && tab.title) || "").replace(/\s+[-–—|·_:]\s*(Japanese\s*ASMR|Hentai\s*ASMR|DLsite\b|乙女声|Otome\s*Koe).*$/i, "").trim();
+    let title = titles.get(code) || String((tab && tab.title) || "").replace(/\s+[-–—|·_:]\s*(Japanese\s*ASMR|Hentai\s*ASMR|DLsite\b|乙女声|Otome\s*Koe).*$/i, "").trim();
     // 제목에 들어 있는 품번은 몇 번이든 [BJ150158] 같은 괄호째로 뺀다 (앞에 "품번 "을 따로 붙이므로)
     if (code) title = title.replace(new RegExp("[\\[【(]?\\s*" + code + "\\s*[\\]】)]?", "gi"), " ").replace(/\s+/g, " ").replace(/^[\s\-–—|·_:]+/, "").trim();
-    return sanitize((code ? code + " " : "") + title || "audio");
+    return SaveDir.workName(((code ? code + " " : "") + title).trim() || "audio");
   }
   function folderName() {
     // 직접 정한 값이 비어 있으면(칸을 다 지움) 자동 이름(품번 제목)으로 돌아간다. "audio"로 굳지 않게 한다
-    if (savedFolder !== undefined && savedFolder.trim()) return sanitize(savedFolder);
-    return sanitize(folderDefault());
+    if (savedFolder !== undefined && savedFolder.trim()) return SaveDir.workName(savedFolder);
+    return folderDefault();
   }
   function posOf(item) {
     return directs().findIndex((x) => x.url === item.url);
@@ -296,16 +313,96 @@
     }
   }
 
+  // ---------- 저장 위치 (ZIP 받기 탭과 같은 폴더·같은 설정) ----------
+  const SHARED = { saveMode: "folder", splitGroup: true }; // ZIP 쪽 설정을 그대로 읽는다
+  let shared = Object.assign({}, SHARED);
+  let saveDir = null; // 고른 저장 폴더 핸들
+  let pair = ""; // 연결 프로그램이 보는 폴더와 저장 폴더: "" 모름 | "same" | "diff"
+  let hostRoot = ""; // 연결 프로그램이 아는 폴더 경로
+  const groupName = (exts) => (shared.splitGroup ? Organize.groupOf(exts.map((ext) => ({ ext }))) : "");
+  const relDir = (job) => (job.save.group ? job.save.group + "/" : "") + job.folder;
+  // 크롬은 고른 폴더의 경로를 안 알려줘서, 연결 프로그램이 아는 폴더와 같은지 시험 파일로 확인한다 (ZIP 쪽과 같은 방식)
+  async function checkPair() {
+    let next = "";
+    try {
+      if (shared.saveMode === "folder" && saveDir && (await saveDir.queryPermission({ mode: "readwrite" })) === "granted") {
+        const r = await NativeHost.hello();
+        hostRoot = r.ok ? r.convRoot : "";
+        if (r.ok) next = hostRoot && (await SaveDir.probe(saveDir)) ? "same" : "diff";
+      }
+    } catch (e) {
+      diagNote("저장 폴더와 연결 프로그램을 맞춰 보지 못했어요: " + ((e && e.message) || e));
+      next = "fail";
+    }
+    pair = next;
+    renderDest();
+  }
+  async function pickSave() {
+    try {
+      saveDir = await SaveDir.ensure(saveDir, true);
+    } catch (e) {
+      if (!(e && e.name === "AbortError")) say("goMsg", (e && e.message) || "폴더를 열지 못했어요", "err");
+      return;
+    }
+    say("goMsg", "");
+    await checkPair();
+    if (nativeStatus === "ok" && pair === "diff") say("goMsg", "연결 프로그램도 같은 폴더를 알아야 해요. '변환 폴더 맞추기'를 눌러 주세요");
+  }
+  async function matchHost() {
+    // ZIP이 받으면서 변환하는 중에 변환 폴더가 바뀌면 남은 파일이 실패한다
+    if (window.parent.zipBusy && window.parent.zipBusy()) return say("goMsg", "ZIP을 받는 중에는 변환 폴더를 바꿀 수 없어요. 끝난 뒤에 눌러 주세요", "err");
+    try {
+      await NativeHost.pickDir(); // 윈도우 폴더 선택창
+      await chrome.storage.local.set({ dirStamp: Date.now() }); // ZIP 화면도 다시 확인하게
+    } catch (e) {
+      say("goMsg", "변환 폴더를 고르지 못했어요: " + ((e && e.message) || e), "err");
+      return;
+    }
+    await checkPair();
+    if (pair === "same") say("goMsg", "✔ 저장 폴더와 변환 폴더가 같아요. 받기를 눌러 주세요", "ok");
+    else say("goMsg", "⚠ 고른 변환 폴더가 저장 폴더와 달라요. 같은 폴더를 다시 골라 주세요", "err");
+  }
+  // 받기를 누른 직후에 저장 위치를 정한다 (폴더 고르는 창은 클릭이 있어야 뜬다). 받을 수 없으면 null
+  async function prepareSave(kind, exts) {
+    const group = groupName(exts);
+    if (shared.saveMode !== "folder") return { mode: "downloads", viaPy: kind === "stream", dir: null, group, pyOut: "" };
+    try {
+      saveDir = await SaveDir.ensure(saveDir, false);
+    } catch (e) {
+      say("goMsg", e && e.name === "AbortError" ? "저장할 폴더를 고르지 않아서 받지 않았어요" : (e && e.message) || "저장 폴더를 열지 못했어요", "err");
+      return null;
+    }
+    renderDest();
+    if (nativeStatus !== "ok") return { mode: "folder", viaPy: false, dir: saveDir, group, pyOut: "" };
+    await checkPair();
+    if (pair !== "same") {
+      say("goMsg", "연결 프로그램이 보는 폴더(" + (hostRoot || "아직 안 골랐어요") + ")와 저장 폴더(" + saveDir.name + ")가 같지 않아요. '변환 폴더 맞추기'를 눌러 같은 폴더를 골라 주세요", "err");
+      return null;
+    }
+    return { mode: "folder", viaPy: true, dir: saveDir, group, pyOut: hostRoot.replace(/[\\/]+$/, "") + (group ? "\\" + group : "") };
+  }
+
   // ---------- 화면 ----------
   function renderFolder() {
     const f = $("folder");
     if (document.activeElement !== f) f.value = savedFolder !== undefined ? savedFolder : folderDefault();
     $("codeChip").hidden = !(savedFolder === undefined && detectCode());
-    // 받기 버튼 위 한 줄: 실제로 저장될 곳(⚙ 값 → 연결 프로그램 기본값). 마우스를 올리면 전체 경로
-    const dir = cfg.outdir || (NativeDL.info || {}).defaultOutdir || "";
-    const dest = nativeStatus === "ok" && dir ? dir.split(/[\\/]+/).filter(Boolean).slice(-2).join(" › ") : nativeStatus === "missing" || nativeStatus === "lost" ? "브라우저 다운로드 폴더" : "확인 중…";
-    $("destLine").textContent = "저장: " + dest;
-    $("destLine").title = nativeStatus === "ok" ? dir : "";
+    $("saveName").textContent = folderName();
+    $("saveBox").hidden = !items.length;
+    fillTitle(detectCode());
+    renderDest();
+  }
+  // 받기 버튼 위 한 줄: 실제로 저장될 곳 (ZIP 받기 탭의 "저장: 폴더이름"과 같다)
+  function renderDest() {
+    const folderMode = shared.saveMode === "folder";
+    const host = folderMode && saveDir && nativeStatus === "ok";
+    const mark = host ? (pair === "same" ? " · ✔ 변환 폴더와 같아요" : pair === "diff" ? " · ⚠ 변환 폴더와 달라요" : pair === "fail" ? " · ⚠ 변환 폴더를 확인 못 했어요" : "") : "";
+    // 다운로드 방식이어도 스트림은 연결 프로그램이 받아서 자기 기본 폴더에 저장한다
+    const pyDir = !folderMode && nativeStatus === "ok" && streamItem() ? (NativeDL.info || {}).defaultOutdir || "연결 프로그램 기본 폴더" : "";
+    $("destLine").textContent = pyDir ? "저장: 스트림은 " + pyDir : !folderMode ? "저장: 브라우저 다운로드 폴더" : saveDir ? "저장: " + saveDir.name + mark : "저장: 아직 안 골랐어요";
+    $("lnkPick").hidden = !folderMode;
+    $("lnkPick").textContent = saveDir ? "바꾸기" : "저장 위치 고르기";
+    $("lnkMatch").hidden = !(host && (pair === "diff" || pair === "fail"));
   }
   function renderFmt() {
     const fm = effFmt();
@@ -318,7 +415,6 @@
     $("engineNote").hidden = !(fm === "mp3" && !engineOK);
     $("numStyle").value = cfg.numStyle;
     if (document.activeElement !== $("script")) $("script").value = cfg.script;
-    if (document.activeElement !== $("outdir")) $("outdir").value = cfg.outdir;
     $("referer").checked = !!cfg.referer;
   }
   function renderHead() {
@@ -345,7 +441,8 @@
       b.textContent = n ? (anyActive() ? "⏳ " + n + "곡 대기열에 추가" : n + "곡 받기") : "곡을 선택하세요";
       b.disabled = n === 0;
     }
-    b.hidden = directs().length === 0; // 스트림만 있을 때는 아래 [스트림 받기] 버튼을 쓴다
+    if (!items.length) b.textContent = "곡을 기다리는 중"; // ZIP 화면의 "ZIP을 기다리는 중"과 같게
+    b.hidden = !directs().length && !!streamItem(); // 스트림만 있을 때는 아래 [스트림 받기] 버튼을 쓴다
   }
   // 아래 고정 막대: 이 탭에서 직접 받는 곡들의 전체 진행률 (곡 수 중 몇 번째 + 지금 곡의 진행)
   function renderDlFoot() {
@@ -363,42 +460,32 @@
     $("main").hidden = !hasItems;
     $("titleCard").hidden = !directs().length; // 곡 제목 붙여넣기는 직접 받는 곡에만 쓴다
     const dn = directs().length;
-    let phase = 1;
     let big;
     const dj = tabJob("direct");
     const sj = tabJob("stream");
     const lastRun = dj && !isActive(dj) && dj.last ? dj.last : null;
     if (dj && dj.status === "run") {
-      phase = 3;
       big = "받는 중이에요… " + Math.min(dj.idx, dj.total) + "/" + dj.total;
     } else if (sj && sj.status === "run") {
-      phase = 3;
       big = "받는 중이에요…";
     } else if ((dj && dj.status === "wait") || (sj && sj.status === "wait")) {
-      phase = 3;
       big = "⏳ 대기 중이에요";
     } else if (lastRun) {
-      phase = 4;
       big = lastRun.fail ? lastRun.ok + "곡 받았어요\n" + lastRun.fail + "곡은 받지 못했어요" : "다 받았어요!";
     } else if (sj && sj.status === "done") {
-      phase = 4;
       big = "다 받았어요!";
     } else if (hasItems) {
-      phase = 2;
       big = dn ? dn + "곡을 찾았어요!" : "스트림 주소를 찾았어요";
     } else {
       big = "먼저, 듣고 싶은 곡을\n평소처럼 재생해 주세요 ▶";
     }
-    ["s1", "s2", "s3"].forEach((id, i) => {
-      const e = $(id);
-      const n = i + 1;
-      e.className = phase === n ? "on" : phase > n ? "done" : "";
-      const label = ["재생", "고르기", "받기"][i];
-      e.textContent = (phase > n ? "✓ " : ["① ", "② ", "③ "][i]) + label;
-    });
     $("big").textContent = big;
     $("doneBox").hidden = !(lastRun && lastRun.ok > 0);
-    if (lastRun) $("doneText").textContent = lastRun.where ? lastRun.where + " 안에 있어요" : "다운로드 폴더 › " + dj.folder + " 안에 있어요";
+    if (lastRun) {
+      $("doneText").textContent = (lastRun.where || "다운로드 폴더 › " + relDir(dj)) + " 안에 있어요";
+      // 크롬은 고른 폴더를 탐색기로 열 수 없다. 연결 프로그램이 저장했거나 다운로드 폴더일 때만 보여 준다
+      $("lnkFolder").hidden = !(dj.out || dj.save.mode !== "folder");
+    }
     renderDlFoot();
   }
   function renderList() {
@@ -419,7 +506,7 @@
     items.forEach((it) => {
       const st = rowState.get(it.url);
       const row = el("div", "trk");
-      const top = el("div", "trkTop");
+      const top = el("div", "trkTop tr");
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = selected.has(it.url);
@@ -463,8 +550,10 @@
         const after = e.clientY > r.top + r.height / 2;
         row.classList.toggle("over-top", !after);
         row.classList.toggle("over-bottom", after);
-        if (e.clientY < 70) window.scrollBy(0, -14);
-        else if (e.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+        const sc = $("list").closest(".scroll");
+        const box = sc.getBoundingClientRect();
+        if (e.clientY < box.top + 40) sc.scrollBy(0, -14);
+        else if (e.clientY > box.bottom - 40) sc.scrollBy(0, 14);
       });
       row.addEventListener("dragleave", () => row.classList.remove("over-top", "over-bottom"));
       row.addEventListener("drop", (e) => {
@@ -587,6 +676,7 @@
     const prev = rowState.get(url);
     const nextCls = cls || "";
     rowState.set(url, { text, cls: nextCls, pct });
+    if (nextCls === "err") ErrLog.add(shortName(url) + " · " + text);
     const h = rowEls.get(url);
     const dj = tabJob("direct");
     const wantSkip = !!(dj && dj.status === "run" && dj.cur && dj.curUrl === url);
@@ -680,7 +770,6 @@
   function buildCmd(item) {
     const parts = ["python", q(cfg.script), q(item.url)];
     if (cfg.referer && tab && tab.url) parts.push("--referer", q(tab.url));
-    if (cfg.outdir) parts.push("-o", q(cfg.outdir));
     // 폴더 이름은 패널의 "저장 폴더 이름", 파일 이름은 수집기가 평소 쓰던 이름 그대로 (곡 제목을 직접 넣었으면 그 제목)
     parts.push("--folder", q(folderName()));
     const own = names[item.url];
@@ -723,7 +812,7 @@
   // 일반 다운로드 (변환 없음)
   function startDirect(job, it) {
     return new Promise((resolve) => {
-      const filename = job.folder + "/" + it.name + "." + it.ext;
+      const filename = relDir(job) + "/" + it.name + "." + it.ext;
       chrome.downloads.download({ url: it.url, filename, conflictAction: "uniquify", saveAs: false }, (id) => {
         if (chrome.runtime.lastError || id === undefined) {
           const m = chrome.runtime.lastError ? chrome.runtime.lastError.message : "알 수 없는 오류";
@@ -736,7 +825,46 @@
       });
     });
   }
-  // 연결 프로그램(파이썬)으로 한 곡 받기. 끝날 때까지 기다린다. 저장 위치는 ⚙의 "파이썬으로 받을 폴더".
+  // 연결 프로그램이 없을 때: 브라우저가 받아서 고른 저장 폴더에 바로 쓴다 (ZIP 받기와 같은 방식, 다운로드 기록이 안 쌓인다)
+  async function saveToFolder(job, it) {
+    const ctl = new AbortController();
+    const cancel = () => ctl.abort();
+    job.stopWorker = cancel;
+    job.live = { pct: 0, text: "" };
+    try {
+      setRow(it.url, "다운로드 중…", "", 0);
+      const res = await fetch(it.url, { credentials: "include", signal: ctl.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const total = Number(res.headers.get("content-length")) || it.size || 0;
+      const chunks = (async function* () {
+        const reader = res.body.getReader();
+        let got = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          got += value.length;
+          const pct = total ? Math.min(99, Math.floor((got / total) * 100)) : 0;
+          job.live = { pct, text: (got / 1048576).toFixed(1) + "MB" };
+          setRow(it.url, "다운로드 중… " + job.live.text, "", pct);
+          renderDlFoot();
+          yield value;
+        }
+      })();
+      await SaveDir.writeStreamToDir(job.save.dir, relDir(job) + "/" + it.name + "." + it.ext, chunks);
+      setRow(it.url, "저장 완료", "ok");
+      return true;
+    } catch (e) {
+      if (ctl.signal.aborted) setRow(it.url, "중단했어요", "");
+      else {
+        job.lastErr = (e && e.message) || String(e);
+        setRow(it.url, "받지 못했어요: " + job.lastErr, "err");
+      }
+      return false;
+    } finally {
+      if (job.stopWorker === cancel) job.stopWorker = null;
+    }
+  }
+  // 연결 프로그램(파이썬)으로 한 곡 받기. 끝날 때까지 기다린다. 저장 위치는 고른 저장 폴더(연결 프로그램이 아는 같은 폴더).
   const pyJobs = new Map(); // 요청 번호 -> 알림이 올 때마다 부르는 함수
   let pyId = 100000;
   function startViaPython(job, it, last) {
@@ -798,7 +926,7 @@
         id,
         url: it.url,
         referer: it.ref || job.tabUrl || "",
-        outdir: cfg.outdir || "",
+        outdir: job.save.pyOut,
         folder: job.folder,
         name: it.name,
         mp3: job.mp3, // 설정이 MP3 변환이면 wav·m4a 등은 파이썬이 원본 음질에 맞춰 mp3로 바꾼다(이미 mp3면 그대로)
@@ -812,7 +940,7 @@
       }
     });
   }
-  // 크롬이 받고(다운로드 폴더 안의 같은 이름 폴더), 다 받으면 연결 프로그램이 Defender 검사 후 ⚙의 저장 위치로 옮긴다
+  // 크롬이 받고(다운로드 폴더 안의 같은 이름 폴더), 다 받으면 연결 프로그램이 Defender 검사 후 고른 저장 폴더로 옮긴다
   function viaChrome(job, it) {
     return new Promise((resolve) => {
       const filename = job.folder + "/" + it.name + "." + it.ext;
@@ -852,7 +980,7 @@
                 setRow(it.url, "받았지만 옮기지 못했어요: " + (m.message || "") + " (파일: " + d.filename + ")", "err");
                 resolve(false);
               });
-              const sent = NativeDL.finish({ id: jid, path: d.filename, outdir: cfg.outdir || "", folder: job.folder, name: it.name, size: d.totalBytes > 0 ? d.totalBytes : 0, mp3: job.mp3 });
+              const sent = NativeDL.finish({ id: jid, path: d.filename, outdir: job.save.pyOut, folder: job.folder, name: it.name, size: d.totalBytes > 0 ? d.totalBytes : 0, mp3: job.mp3 });
               if (!sent) {
                 pyJobs.delete(jid);
                 setRow(it.url, "받았지만 연결 프로그램에 옮기기를 맡기지 못했어요 (파일: " + d.filename + ")", "err");
@@ -866,7 +994,7 @@
   }
   function saveBlob(job, it, blobUrl) {
     return new Promise((resolve) => {
-      const filename = job.folder + "/" + it.name + ".mp3";
+      const filename = relDir(job) + "/" + it.name + ".mp3";
       chrome.downloads.download({ url: blobUrl, filename, conflictAction: "uniquify", saveAs: false }, (id) => {
         if (chrome.runtime.lastError || id === undefined) {
           URL.revokeObjectURL(blobUrl);
@@ -925,7 +1053,17 @@
             return resolve(false);
           }
           const blob = new Blob(m.parts, { type: "audio/mpeg" });
-          saveBlob(job, it, URL.createObjectURL(blob)).then(resolve);
+          if (job.save.mode !== "folder") return saveBlob(job, it, URL.createObjectURL(blob)).then(resolve);
+          SaveDir.writeToDir(job.save.dir, relDir(job) + "/" + it.name + ".mp3", blob).then(
+            () => {
+              setRow(it.url, "저장 완료", "ok");
+              resolve(true);
+            },
+            (e) => {
+              setRow(it.url, (e && e.message) || "저장하지 못했어요", "err");
+              resolve(false);
+            }
+          );
         } else if (m.type === "error") {
           settled = true;
           endWorker();
@@ -947,9 +1085,12 @@
   // ---------- 대기열: 작업 만들기 / 실행 ----------
   // 곡 묶음 하나(작품 하나)를 "작업"으로 만들어 그 순간의 폴더 이름·곡 이름·출처를 복사해 둔다.
   // 그래서 탭을 옮기거나 목록이 바뀌어도 작업은 영향을 받지 않는다. 작업은 한 번에 하나씩 차례로 받는다.
-  function enqueueDirect() {
+  const adding = new Set(); // 저장 위치를 정하는 중인 것 (두 번 눌러 두 번 담기지 않게)
+  async function enqueueDirect() {
     const list = directs().filter((i) => selected.has(i.url));
     if (!list.length || !tab) return;
+    const key = "direct" + tab.id;
+    if (adding.has(key)) return;
     const job = {
       id: ++jobSeq,
       kind: "direct",
@@ -974,16 +1115,24 @@
       lastErr: "",
       entries: list.map((it) => ({ url: it.url, ext: it.ext, ref: it.ref || "", size: it.size || 0, name: baseName(it), conv: needsConvert(it), ok: false })),
     };
+    say("goMsg", "");
+    adding.add(key);
+    try {
+      job.save = await prepareSave("direct", job.entries.map((e) => e.ext));
+    } finally {
+      adding.delete(key);
+    }
+    if (!job.save) return;
     list.forEach((it) => setRow(it.url, WAIT_TEXT, ""));
     jobs.push(job);
-    say("goMsg", "");
     renderAll();
     pump();
   }
   async function execDirect(job) {
     let ok = 0;
     let fail = 0;
-    const viaPy = nativeStatus === "ok";
+    const viaPy = job.save.viaPy && nativeStatus === "ok";
+    const toFolder = job.save.mode === "folder";
     const list = job.entries;
     job.stop = false;
     job.threat = false;
@@ -1005,7 +1154,9 @@
           : await startViaPython(job, it, it === list[list.length - 1])
         : it.conv
           ? await convertAndSave(job, it)
-          : await startDirect(job, it);
+          : toFolder
+            ? await saveToFolder(job, it)
+            : await startDirect(job, it);
       if (good) {
         ok++;
         it.ok = true;
@@ -1016,12 +1167,14 @@
       if (!it.conv || viaPy) await sleep(300);
     }
     job.cur = 0;
-    job.last = { ok, fail, where: viaPy && job.out ? job.out : "" };
+    job.last = { ok, fail, where: viaPy && job.out ? job.out : toFolder ? job.save.dir.name + " › " + relDir(job) : "" };
     job.status = job.stop ? "stop" : fail > 0 || job.threat ? "fail" : "done";
   }
-  function enqueueStream() {
+  async function enqueueStream() {
     const it = streamItem();
     if (!it || nativeStatus !== "ok" || !tab) return;
+    const key = "stream" + tab.id;
+    if (adding.has(key)) return;
     const rows = sb.tracks || [];
     const useTracks = sb.split && rows.some((r) => r.on);
     const folder = folderName();
@@ -1048,7 +1201,7 @@
       req: {
         url: it.url,
         referer: cfg.referer && tab.url ? tab.url : "",
-        outdir: cfg.outdir || "",
+        outdir: "",
         name,
         mp3: effFmt() === "mp3" ? cfg.kbps : 0,
         keepFull: useTracks && sb.keep,
@@ -1056,6 +1209,15 @@
         tracks: useTracks ? Tracks.toPayload(rows, cfg.numStyle) : undefined,
       },
     };
+    say("goMsg", "");
+    adding.add(key);
+    try {
+      job.save = await prepareSave("stream", ["mp3"]); // 스트림은 소리만 저장한다
+    } finally {
+      adding.delete(key);
+    }
+    if (!job.save) return;
+    job.req.outdir = job.save.pyOut;
     jobs.push(job);
     sb.ver++; // 표를 다시 그려서 받는 동안 입력을 막는다
     renderAll();
@@ -1141,6 +1303,7 @@
           diagNote("작업 오류: " + job.err);
         }
         if (job.status === "run") job.status = "fail";
+        if (job.status === "fail" && job.err) ErrLog.add(job.folder + " · " + job.err);
         renderAll();
         if (job.status === "done" && !job.threat) sendToBoard(job); // 기다리지 않는다. 다음 작품을 바로 이어서 받는다
       }
@@ -1205,8 +1368,19 @@
     jobs[b] = j;
     renderAll();
   }
-  function retryJob(j) {
-    if (isActive(j)) return;
+  async function retryJob(j) {
+    if (isActive(j) || adding.has(j)) return;
+    // 다시 누른 김에 저장 위치를 새로 확인한다 (폴더를 바꿨거나 권한이 풀렸을 수 있다)
+    adding.add(j);
+    let save;
+    try {
+      save = await prepareSave(j.kind, j.kind === "direct" ? j.entries.map((e) => e.ext) : ["mp3"]);
+    } finally {
+      adding.delete(j);
+    }
+    if (!save) return openQueue(false); // 이유는 아래 화면에 나온다
+    j.save = save;
+    if (j.kind === "stream") j.req.outdir = save.pyOut;
     if (j.kind === "direct") {
       Object.assign(j, { idx: 1, live: { pct: 0, text: "" }, cur: 0, skip: false, stop: false, last: null, lastErr: "" });
       j.entries.filter((e) => !e.ok).forEach((e) => setRow(e.url, WAIT_TEXT, ""));
@@ -1296,6 +1470,7 @@
   function diagNote(text) {
     diagLog.push(new Date().toLocaleTimeString("ko-KR") + " " + text);
     if (diagLog.length > 40) diagLog.shift();
+    if (/실패|오류|못|끊/.test(text) && !/^받기 끝/.test(text)) ErrLog.add(text); // 스트림 받기 실패는 pump가 남긴다
   }
   const noQuery = (u) => String(u || "").split("?")[0]; // 주소 뒤의 ?토큰은 복사하지 않는다
   function buildDiag() {
@@ -1304,7 +1479,8 @@
       "[오디오 주소 수집기 진단] v" + chrome.runtime.getManifest().version + " · " + new Date().toLocaleString("ko-KR"),
       "탭: " + noQuery(tab && tab.url),
       "연결 프로그램: " + nativeStatus + (nativeStatus === "ok" ? " (v" + (nat.version || "?") + ", python " + (nat.python || "?") + ")" : diagHello ? " · 이유: " + (diagHello || "없음") : ""),
-      "설정: script=" + (cfg.script || "(비어 있음)") + " · outdir=" + (cfg.outdir || "(비어 있음)") + " · referer=" + cfg.referer,
+      "설정: script=" + (cfg.script || "(비어 있음)") + " · referer=" + cfg.referer,
+      "저장: " + shared.saveMode + " · 폴더=" + (saveDir ? saveDir.name : "(안 골랐음)") + " · 연결 프로그램 폴더=" + (hostRoot || "(모름)") + " (" + (pair || "확인 전") + ")",
       "저장 폴더 이름: " + folderName(),
       "목록 " + items.length + "개:",
     ];
@@ -1332,6 +1508,7 @@
       diagHello = r.reason || "";
       diagNote("연결 프로그램 확인: " + nativeStatus + (r.reason ? " (" + r.reason + ")" : ""));
       renderAll();
+      if (r.ok) checkPair();
     });
   }
   async function recheckNative() {
@@ -1393,7 +1570,7 @@
     tblBuilt = sig;
     box.textContent = "";
     rows.forEach((r) => {
-      const row = el("div", "trow" + (r.on ? "" : " off"));
+      const row = el("div", "tr trow" + (r.on ? "" : " off"));
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = r.on;
@@ -1522,10 +1699,9 @@
   const jobFolderOut = (j) => (j.kind === "direct" ? j.out : j.done && j.done.folder) || "";
   // 위쪽 줄: 지금 받는 작업의 진행 + 대기 개수 + 대기열 열기
   function renderStrip() {
-    $("qStrip").hidden = jobs.length === 0;
     const run = jobs.find((j) => j.status === "run");
     const waiting = jobs.filter((j) => j.status === "wait").length;
-    $("qNow").hidden = !run;
+    $("qStrip").hidden = $("qNow").hidden = !run;
     if (run) {
       const p = jobProg(run);
       $("qName").textContent = jobName(run);
@@ -1535,7 +1711,8 @@
       $("qMeta").textContent = run.kind === "direct" ? run.live.text : p.text;
       $("qStop").disabled = !!(run.stop || run.cancelling);
     }
-    $("qOpen").textContent = (waiting ? "⏳ " + waiting + " · " : "") + "☰";
+    $("qBadge").hidden = !waiting;
+    $("qBadge").textContent = waiting || "";
   }
   function qBtn(label, title, fn, cls) {
     const b = el("button", "ib round" + (cls ? " " + cls : ""), label);
@@ -1558,7 +1735,11 @@
     box.textContent = "";
     const waiting = jobs.filter((j) => j.status === "wait");
     const order = jobs.filter((j) => j.status === "run").concat(waiting, jobs.filter((j) => !isActive(j)).reverse());
-    if (!order.length) box.appendChild(el("div", "mut", "—"));
+    if (!order.length) {
+      const empty = el("div", "big", "대기열이 비어 있어요");
+      empty.id = "qEmpty";
+      box.appendChild(empty);
+    }
     order.forEach((j) => {
       const card = el("div", "qj " + j.status);
       const top = el("div", "row");
@@ -1572,7 +1753,7 @@
         nm.value = j.folder;
         nm.title = "저장 폴더 이름 (눌러서 고칠 수 있어요)";
         nm.addEventListener("input", () => {
-          j.folder = sanitize(nm.value || "audio");
+          j.folder = SaveDir.workName(nm.value || "audio");
         });
         mid.appendChild(nm);
       } else mid.appendChild(el("div", "qt", jobName(j)));
@@ -1623,6 +1804,8 @@
     qOpen = on;
     document.body.classList.toggle("qmode", on);
     $("qView").hidden = !on;
+    $("qBack").setAttribute("aria-selected", !on);
+    $("qOpen").setAttribute("aria-selected", on);
     if (on) renderQueue();
   }
 
@@ -1631,7 +1814,7 @@
     { t: "곡을 재생하세요", b: "사이트에서 곡을 재생하면 여기에 저절로 나타나요." },
     { t: "고르고, 제목 붙이기", b: "받을 곡에 체크하세요. 곡 제목은 복사해서 붙여넣으면 순서대로 붙어요." },
     { t: "MP3로 줄이기 (선택)", b: "WAV는 용량이 커요. 'MP3 변환'을 켜면 작게 받아요.", extra: "engine" },
-    { t: "받기", b: "다운로드 폴더 안에 작품 폴더가 만들어져요." },
+    { t: "받기", b: "고른 저장 폴더 안에 작품 폴더가 만들어져요." },
   ];
   let tourIdx = 0;
   function renderTour() {
@@ -1745,6 +1928,17 @@
       }
     } else if (area === "local") {
       let any = false;
+      for (const k of Object.keys(SHARED)) {
+        if (changes[k] && changes[k].newValue !== undefined) {
+          shared[k] = changes[k].newValue;
+          any = true;
+        }
+      }
+      if (changes.dirStamp)
+        SaveDir.remembered().then((h) => {
+          saveDir = h;
+          checkPair();
+        });
       const next = (changes.audioCfg && changes.audioCfg.newValue) || {};
       for (const k of Object.keys(DEFAULTS)) {
         if (next[k] !== undefined && next[k] !== cfg[k]) {
@@ -1773,6 +1967,7 @@
     $("btnSettings").addEventListener("click", () => {
       $("settings").hidden = !$("settings").hidden;
     });
+    $("setBack").addEventListener("click", () => ($("settings").hidden = true));
     window.audioBusy = anyActive; // ZIP 쪽 작은 창 버튼이 묻는다
     if (forcedTab || isMini) $("btnMini").hidden = true; // 이미 탭/작은 창으로 열린 화면
     $("btnMini").addEventListener("click", () => {
@@ -1831,6 +2026,7 @@
       savedFolder = $("folder").value;
       if (tab) chrome.storage.session.set({ [sKey("f")]: savedFolder });
       $("codeChip").hidden = true;
+      $("saveName").textContent = folderName();
     });
     $("fmtAuto").addEventListener("click", () => {
       cfg.fmtMode = "auto";
@@ -1860,11 +2056,6 @@
       cfg.script = $("script").value.trim();
       saveCfg();
     });
-    $("outdir").addEventListener("input", () => {
-      cfg.outdir = $("outdir").value.trim();
-      saveCfg();
-      renderFolder();
-    });
     $("referer").addEventListener("change", () => {
       cfg.referer = $("referer").checked;
       saveCfg();
@@ -1886,7 +2077,14 @@
       if (j && j.status === "wait") return removeJob(j); // 대기 중이면 빼기
       enqueueDirect();
     });
-    $("lnkFolder").addEventListener("click", () => chrome.downloads.showDefaultFolder());
+    $("lnkFolder").addEventListener("click", () => {
+      const j = tabJob("direct");
+      if (j && j.out) NativeDL.open(j.out, j.id);
+      else chrome.downloads.showDefaultFolder();
+    });
+    $("lnkPick").addEventListener("click", pickSave);
+    $("lnkMatch").addEventListener("click", matchHost);
+    $("lnkErrLog").addEventListener("click", () => window.parent.openErrLog && window.parent.openErrLog()); // 화면은 ZIP 쪽에 하나
     $("lnkClear").addEventListener("click", clearAll);
     $("lnkPrune").addEventListener("click", pruneUnselected);
     $("sortBtn").addEventListener("click", (e) => {
@@ -1927,6 +2125,9 @@
 
   async function init() {
     cfg = Object.assign({}, DEFAULTS, (await chrome.storage.local.get("audioCfg")).audioCfg);
+    shared = Object.assign({}, SHARED, await chrome.storage.local.get(SHARED));
+    SaveDir.onNote(diagNote);
+    saveDir = await SaveDir.remembered();
     engineOK = await checkEngine();
     NativeDL.onMessage(handleNative);
     bind();
