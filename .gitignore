@@ -1,0 +1,36 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
+.vscode/
+.idea/
+*.swp
+*~
+
+# Temporary & Logs
+_tmp/
+*.tmp
+*.bak*
+*.orig
+*.rej
+*.log
+*.sync-conflict-*
+.syncthing.*.tmp
+.stfolder/
+
+# Credentials & Packaging
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crx
+*-token.txt
+*-secret.txt
+
+# Node & Python
+**/node_modules/
+**/.pnpm-store/
+**/__pycache__/
+**/*.py[cod]
